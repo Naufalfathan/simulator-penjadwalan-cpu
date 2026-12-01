@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="id" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulator & Komparator Penjadwalan CPU Multi-Skenario</title>
+
+  <!-- Google Fonts: Inter (UI/Akademik) & JetBrains Mono (Angka/Metrik) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            obsidian: {
+              950: '#0B0B0D',
+              900: '#131317',
+              800: '#1C1C22',
+              700: '#2A2A32',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Chart.js via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    /* Pola arsiran diagonal untuk blok CPU IDLE pada Gantt Chart */
+    .idle-pattern {
+      background-color: #e2e8f0;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(100, 116, 139, 0.22),
+        rgba(100, 116, 139, 0.22) 6px,
+        transparent 6px,
+        transparent 12px
+      );
+      color: #475569;
+    }
+    .dark .idle-pattern {
+      background-color: #27272a;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(161, 161, 170, 0.2),
+        rgba(161, 161, 170, 0.2) 6px,
+        transparent 6px,
+        transparent 12px
+      );
+      color: #a1a1aa;
+    }
+
+    /* Scrollbar halus untuk Gantt Chart dan tabel lebar di layar kecil */
+    .thin-scroll::-webkit-scrollbar {
+      height: 7px;
+      width: 7px;
+    }
+    .thin-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .dark .thin-scroll::-webkit-scrollbar-thumb {
+      background: #3f3f46;
+    }
+
+    /* Animasi tooltip & toast */
+    .gantt-block {
+      transition: filter 0.15s ease, transform 0.15s ease;
+    }
+    .gantt-block:hover {
+      filter: brightness(1.08);
+      z-index: 15;
+    }
+
+    /* Aturan cetak (@media print) untuk ekspor PDF/screenshot akademik yang bersih */
+    @media print {
+      @page {
+        size: A4 landscape;
+        margin: 12mm;
+      }
+      html, body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-card {
+        box-shadow: none !important;
+        border: 1px solid #cbd5e1 !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        background: #ffffff !important;
+        color: #0f172a !important;
+      }
+      .print-break-before {
+        page-break-before: always;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-obsidian-950 dark:text-slate-100 font-sans antialiased transition-colors duration-200 min-h-screen">
+
+  <!-- ==================== FLOATING TOOLTIP GANTT ==================== -->
+  <div id="ganttTooltip" class="fixed z-50 pointer-events-none hidden px-3 py-2 rounded-lg shadow-lg text-xs font-mono bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border border-slate-700 dark:border-slate-300">
+  </div>
+
+  <!-- ==================== TOAST NOTIFICATION ==================== -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 no-print"></div>
+
+  <!-- ==================== HEADER ==================== -->
+  <header class="sticky top-0 z-30 bg-white/95 dark:bg-obsidian-900/95 backdrop-blur border-b border-slate-200 dark:border-obsidian-700">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+            Sistem Operasi • Prototipe Eksperimen
+          </span>
+          <span id="activeScenarioBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+            Skenario 3 — Hajjar et al. (Padat / Convoy)
+          </span>
+        </div>
+        <h1 class="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Simulator &amp; Komparator Penjadwalan CPU Multi-Skenario
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+          Prototipe Evaluasi Komparatif Algoritma FCFS, SRTF, Round Robin Statis, dan Median Round Robin
+        </p>
+      </div>
+
+      <!-- Header Action Buttons -->
+      <div class="flex flex-wrap items-center gap-2 no-print">
+        <button id="btnCopyMarkdown" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-obsidian-700 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3"/></svg>
+          <span>Salin Tabel Markdown</span>
+        </button>
+
+        <button id="btnExportCsv" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-obsidian-700 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+          <span>Ekspor CSV</span>
+        </button>
+
+        <button id="btnPrint" type="button" title="Cetak atau Simpan PDF" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-obsidian-700 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z"/></svg>
+          <span class="hidden sm:inline">Cetak</span>
+        </button>
+
+        <button id="btnThemeToggle" type="button" aria-label="Ganti Tema Terang atau Gelap" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border border-slate-300 dark:border-obsidian-700 bg-slate-100 dark:bg-obsidian-800 text-slate-800 dark:text-amber-300 hover:bg-slate-200 dark:hover:bg-obsidian-700 transition">
+          <svg id="iconSun" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+          <svg id="iconMoon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+          <span id="themeLabel">Mode Gelap</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- 1. PRESET SCENARIO BAR -->
+    <section class="print-card bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            Preset Skenario Uji Literatur
+          </h2>
+          <p id="scenarioDescription" class="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5">
+            Kedatangan awal padat dengan proses panjang di awal antrean (menguji convoy effect &amp; starvation).
+          </p>
+        </div>
+        <span class="text-xs font-mono text-slate-500 dark:text-slate-400 shrink-0">
+          Sumber dataset: Hajjar et al. (2024) &amp; Uji Validasi
+        </span>
+      </div>
+
+      <div id="presetButtonsContainer" class="flex flex-wrap gap-2 no-print">
+        <!-- Diisi otomatis oleh JavaScript -->
+      </div>
+    </section>
+
+    <!-- 2. DATASET EDITOR & PARAMETERS CARD -->
+    <section class="print-card bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- Kolom Kiri: Tabel Editor Dataset Proses -->
+        <div class="lg:col-span-8">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white">
+                Konfigurasi Dataset Proses
+              </h2>
+              <p class="text-xs text-slate-500 dark:text-slate-400">
+                Ubah nilai <span class="font-mono">Arrival Time (AT)</span> dan <span class="font-mono">Burst Time (BT)</span> secara langsung atau tambah proses baru.
+              </p>
+            </div>
+            <button id="btnAddProcess" type="button" class="no-print inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-obsidian-800 dark:hover:bg-obsidian-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-obsidian-700 transition">
+              <span>+ Tambah Proses</span>
+            </button>
+          </div>
+
+          <div id="validationAlert" class="hidden mb-3 px-3.5 py-2.5 rounded-lg text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"></div>
+
+          <div class="overflow-x-auto thin-scroll rounded-lg border border-slate-200 dark:border-obsidian-700">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-50 dark:bg-obsidian-800/80 text-slate-600 dark:text-slate-300 text-xs uppercase tracking-wider border-b border-slate-200 dark:border-obsidian-700">
+                  <th class="py-2.5 px-3 font-semibold w-12 text-center">Warna</th>
+                  <th class="py-2.5 px-3 font-semibold">PID</th>
+                  <th class="py-2.5 px-3 font-semibold">Arrival Time (AT)</th>
+                  <th class="py-2.5 px-3 font-semibold">Burst Time (BT)</th>
+                  <th class="py-2.5 px-3 font-semibold text-center w-20 no-print">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="processTableBody" class="divide-y divide-slate-200 dark:divide-obsidian-700 font-mono text-xs sm:text-sm">
+                <!-- Baris proses dirender JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Kolom Kanan: Parameter Quantum & Eksekusi -->
+        <div class="lg:col-span-4 space-y-4 bg-slate-50 dark:bg-obsidian-800/50 rounded-xl p-4 border border-slate-200 dark:border-obsidian-700">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white">
+            Parameter Algoritma Round Robin
+          </h3>
+
+          <!-- Static RR Time Quantum -->
+          <div>
+            <label for="inputQuantum" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Time Quantum — RR Statis (satuan waktu)
+            </label>
+            <div class="flex items-center gap-2">
+              <input id="inputQuantum" type="number" min="1" step="1" value="2" class="w-24 px-3 py-2 rounded-lg border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-900 text-slate-900 dark:text-white font-mono text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <div class="flex flex-wrap gap-1.5 no-print" id="quantumPills">
+                <button type="button" data-q="1" class="q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition">Q=1</button>
+                <button type="button" data-q="2" class="q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition">Q=2</button>
+                <button type="button" data-q="5" class="q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition">Q=5</button>
+                <button type="button" data-q="10" class="q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border transition">Q=10</button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+              Bandingkan <span class="font-mono">Q=1</span> (overhead tinggi) vs <span class="font-mono">Q=10</span> (mendekati FCFS) sesuai Hajjar et al. (2024).
+            </p>
+          </div>
+
+          <!-- Live Median Burst Time & MRR TQ -->
+          <div class="p-3 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-1">
+              Kalkulasi Otomatis MRR (Median Round Robin)
+            </div>
+            <div id="medianDisplayPill" class="font-mono text-sm font-bold text-indigo-950 dark:text-indigo-100">
+              Median BT = 8.5 → TQ MRR = 9
+            </div>
+            <div id="sortedBtHint" class="text-[11px] font-mono text-indigo-700/80 dark:text-indigo-300/80 mt-1 break-words">
+              BT terurut: [1, 2, 7, 8, 9, 10, 10, 10]
+            </div>
+          </div>
+
+          <!-- Tombol Eksekusi Utama -->
+          <button id="btnRunSimulation" type="button" class="no-print w-full py-3 px-4 rounded-xl font-semibold text-sm text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 shadow-sm hover:shadow transition flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            <span>Jalankan Simulasi 4 Algoritma</span>
+          </button>
+
+          <!-- Ringkasan Cepat Dataset -->
+          <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-obsidian-700 text-center">
+            <div class="bg-white dark:bg-obsidian-900 rounded-lg p-2 border border-slate-200 dark:border-obsidian-700">
+              <div class="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Proses</div>
+              <div id="statCount" class="font-mono text-sm font-bold text-slate-900 dark:text-white">8</div>
+            </div>
+            <div class="bg-white dark:bg-obsidian-900 rounded-lg p-2 border border-slate-200 dark:border-obsidian-700">
+              <div class="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Total BT</div>
+              <div id="statTotalBt" class="font-mono text-sm font-bold text-slate-900 dark:text-white">57</div>
+            </div>
+            <div class="bg-white dark:bg-obsidian-900 rounded-lg p-2 border border-slate-200 dark:border-obsidian-700">
+              <div class="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-semibold">Rata² BT</div>
+              <div id="statAvgBt" class="font-mono text-sm font-bold text-slate-900 dark:text-white">7.13</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SUMMARY COMPARISON TABLE -->
+    <section class="print-card bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-6">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Tabel Komparasi Metrik Kinerja (4 Algoritma Simultan)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Badge hijau <span class="font-semibold text-emerald-700 dark:text-emerald-400">Terbaik</span> menandai nilai paling optimal (terendah) pada kolom AWT, ATT, ART, dan Jumlah Context Switch (NCS).
+          </p>
+        </div>
+        <div id="summaryScenarioTag" class="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-100 dark:bg-obsidian-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-obsidian-700">
+          Dataset: Skenario 3 — Hajjar et al.
+        </div>
+      </div>
+
+      <div class="overflow-x-auto thin-scroll rounded-lg border border-slate-200 dark:border-obsidian-700">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-100/90 dark:bg-obsidian-800 text-slate-700 dark:text-slate-200 text-xs uppercase tracking-wider border-b border-slate-200 dark:border-obsidian-700">
+              <th class="py-3 px-4 font-bold">Algoritma Penjadwalan</th>
+              <th class="py-3 px-4 font-bold text-right">AWT</th>
+              <th class="py-3 px-4 font-bold text-right">ATT</th>
+              <th class="py-3 px-4 font-bold text-right">ART</th>
+              <th class="py-3 px-4 font-bold text-right">Context Switch (NCS)</th>
+              <th class="py-3 px-4 font-bold text-right">Throughput</th>
+              <th class="py-3 px-4 font-bold text-right">Efisiensi CPU</th>
+            </tr>
+          </thead>
+          <tbody id="summaryTableBody" class="divide-y divide-slate-200 dark:divide-obsidian-700">
+            <!-- Diisi otomatis oleh JS -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 4. AUTO-GENERATED QUANTITATIVE ANALYSIS CARD -->
+      <div class="mt-5 rounded-xl bg-slate-50 dark:bg-obsidian-800/60 border border-slate-200 dark:border-obsidian-700 p-4 sm:p-5">
+        <div class="flex items-center gap-2 mb-3">
+          <div class="w-2 h-5 rounded-full bg-indigo-600 dark:bg-indigo-400"></div>
+          <h3 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+            Ringkasan Temuan Kuantitatif (Siap Kutip ke Bab 4 Paper)
+          </h3>
+        </div>
+        <div id="quantitativeInsights" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+          <!-- Diisi otomatis oleh JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. COMPARATIVE BAR CHARTS (CHART.JS) -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="print-card lg:col-span-7 bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-5">
+        <div class="mb-3">
+          <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+            Grafik Perbandingan AWT, ATT, dan ART
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Nilai lebih rendah menunjukkan waktu tunggu, penyelesaian, dan respons awal yang lebih baik (satuan waktu).
+          </p>
+        </div>
+        <div class="relative w-full h-72 sm:h-80">
+          <canvas id="metricsBarChart"></canvas>
+        </div>
+      </div>
+
+      <div class="print-card lg:col-span-5 bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-5">
+        <div class="mb-3">
+          <h2 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+            Grafik Jumlah Context Switch (NCS)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Transisi antarproses aktif (non-IDLE). Semakin tinggi NCS, semakin besar potensi <em>overhead</em> pergantian konteks.
+          </p>
+        </div>
+        <div class="relative w-full h-72 sm:h-80">
+          <canvas id="ncsBarChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. STACKED INTERACTIVE GANTT CHARTS -->
+    <section class="print-card bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Visualisasi Gantt Chart Eksekusi CPU (4 Algoritma)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Lebar blok proporsional terhadap durasi eksekusi. Arahkan kursor pada blok untuk melihat rincian waktu mulai, selesai, dan durasi.
+          </p>
+        </div>
+      </div>
+
+      <!-- Legenda Warna PID -->
+      <div id="ganttLegend" class="flex flex-wrap items-center gap-2 mb-5 pb-3 border-b border-slate-200 dark:border-obsidian-700 text-xs">
+        <!-- Diisi otomatis oleh JS -->
+      </div>
+
+      <!-- Container 4 Gantt Chart Bertumpuk -->
+      <div id="ganttChartsContainer" class="space-y-6">
+        <!-- Diisi otomatis oleh JS -->
+      </div>
+
+      <!-- Keterangan Definisi Metrik -->
+      <div class="mt-6 pt-4 border-t border-slate-200 dark:border-obsidian-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px] sm:text-xs text-slate-600 dark:text-slate-400">
+        <div><strong class="text-slate-800 dark:text-slate-200 font-mono">AWT</strong> (<em>Average Waiting Time</em>): Rata-rata total waktu proses menunggu di <em>ready queue</em> (<span class="font-mono">TAT − BT</span>).</div>
+        <div><strong class="text-slate-800 dark:text-slate-200 font-mono">ATT</strong> (<em>Average Turnaround Time</em>): Rata-rata waktu total sejak proses datang hingga selesai (<span class="font-mono">CT − AT</span>).</div>
+        <div><strong class="text-slate-800 dark:text-slate-200 font-mono">ART</strong> (<em>Average Response Time</em>): Rata-rata jeda kedatangan hingga pertama kali dieksekusi CPU (<span class="font-mono">ST − AT</span>).</div>
+        <div><strong class="text-slate-800 dark:text-slate-200 font-mono">NCS</strong> (<em>Context Switches</em>): Jumlah pergantian eksekusi antarproses berbeda (mengabaikan status IDLE).</div>
+      </div>
+    </section>
+
+    <!-- 7. PER-PROCESS DETAILED CALCULATION TABS -->
+    <section class="print-card bg-white dark:bg-obsidian-900 rounded-xl border border-slate-200 dark:border-obsidian-700 shadow-sm p-4 sm:p-6">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Rincian Perhitungan Per Proses (Verifikasi Manual)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Gunakan tabel ini untuk mencocokkan perhitungan manual pada Bab 4.1 (Validasi Prototipe).
+          </p>
+        </div>
+
+        <!-- Tab Buttons -->
+        <div id="detailTabs" class="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-obsidian-800 p-1 rounded-lg border border-slate-200 dark:border-obsidian-700 no-print">
+          <!-- Diisi otomatis oleh JS -->
+        </div>
+      </div>
+
+      <div id="detailTabTitle" class="text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 mb-2"></div>
+
+      <div class="overflow-x-auto thin-scroll rounded-lg border border-slate-200 dark:border-obsidian-700">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 dark:bg-obsidian-800 text-slate-700 dark:text-slate-200 text-xs uppercase tracking-wider border-b border-slate-200 dark:border-obsidian-700">
+              <th class="py-2.5 px-3 font-bold">PID</th>
+              <th class="py-2.5 px-3 font-bold text-right">AT</th>
+              <th class="py-2.5 px-3 font-bold text-right">BT</th>
+              <th class="py-2.5 px-3 font-bold text-right">Start (ST)</th>
+              <th class="py-2.5 px-3 font-bold text-right">Completion (CT)</th>
+              <th class="py-2.5 px-3 font-bold text-right">Turnaround (TAT)</th>
+              <th class="py-2.5 px-3 font-bold text-right">Waiting (WT)</th>
+              <th class="py-2.5 px-3 font-bold text-right">Response (RT)</th>
+            </tr>
+          </thead>
+          <tbody id="detailTableBody" class="divide-y divide-slate-200 dark:divide-obsidian-700 font-mono text-xs sm:text-sm">
+            <!-- Diisi otomatis oleh JS -->
+          </tbody>
+          <tfoot id="detailTableFooter" class="bg-slate-100/90 dark:bg-obsidian-800 font-mono text-xs sm:text-sm font-bold border-t-2 border-slate-300 dark:border-obsidian-700">
+            <!-- Diisi otomatis oleh JS -->
+          </tfoot>
+        </table>
+      </div>
+    </section>
+
+    <!-- Footer Akademik -->
+    <footer class="text-center text-xs text-slate-500 dark:text-slate-500 py-4 border-t border-slate-200 dark:border-obsidian-800">
+      Prototipe Simulator Penjadwalan CPU Multi-Skenario • Implementasi Buku Teks Silberschatz et al. (2018) &amp; Replikasi Skenario Hajjar et al. (2024)
+    </footer>
+  </main>
+
+  <script>
+    /* ============================================================================
+       1. KONFIGURASI PALET WARNA & PRESET SKENARIO
+       ============================================================================ */
+
+    // Palet warna harmonis & kontras tinggi untuk P1–P12 (aman untuk cetak & screenshot)
+    const PROCESS_PALETTE = [
+      { bg: '#2563EB', text: '#FFFFFF' }, // P1 - Royal Blue
+      { bg: '#0D9488', text: '#FFFFFF' }, // P2 - Teal
+      { bg: '#D97706', text: '#FFFFFF' }, // P3 - Amber
+      { bg: '#7C3AED', text: '#FFFFFF' }, // P4 - Violet
+      { bg: '#E11D48', text: '#FFFFFF' }, // P5 - Rose
+      { bg: '#059669', text: '#FFFFFF' }, // P6 - Emerald
+      { bg: '#EA580C', text: '#FFFFFF' }, // P7 - Orange
+      { bg: '#4F46E5', text: '#FFFFFF' }, // P8 - Indigo
+      { bg: '#0284C7', text: '#FFFFFF' }, // P9 - Sky
+      { bg: '#9333EA', text: '#FFFFFF' }, // P10 - Purple
+      { bg: '#B45309', text: '#FFFFFF' }, // P11 - Ochre
+      { bg: '#BE185D', text: '#FFFFFF' }, // P12 - Pink
+    ];
+
+    function getProcessColor(pid, indexFallback = 0) {
+      const match = String(pid).match(/\d+/);
+      const idx = match ? (parseInt(match[0], 10) - 1) : indexFallback;
+      const safeIdx = ((idx % PROCESS_PALETTE.length) + PROCESS_PALETTE.length) % PROCESS_PALETTE.length;
+      return PROCESS_PALETTE[safeIdx];
+    }
+
+    // 5 Preset Skenario Uji (Default saat halaman dimuat: skenario3)
+    const PRESET_SCENARIOS = [
+      {
+        id: 'validasi',
+        label: 'Validasi Manual (4 Proses)',
+        shortLabel: 'Validasi Manual (4 Proses)',
+        description: 'Dataset sederhana untuk verifikasi perhitungan manual (Bab 4.1).',
+        processes: [
+          { pid: 'P1', at: 0, bt: 8 },
+          { pid: 'P2', at: 1, bt: 4 },
+          { pid: 'P3', at: 2, bt: 6 },
+          { pid: 'P4', at: 3, bt: 2 },
+        ]
+      },
+      {
+        id: 'skenario1',
+        label: 'Skenario 1 — Hajjar et al. (Beban Tinggi)',
+        shortLabel: 'Skenario 1 — Beban Tinggi',
+        description: 'Beban kerja tinggi dengan beberapa burst time besar (10 satuan) dan kedatangan tersebar.',
+        processes: [
+          { pid: 'P1', at: 0, bt: 10 },
+          { pid: 'P2', at: 3, bt: 10 },
+          { pid: 'P3', at: 4, bt: 1 },
+          { pid: 'P4', at: 9, bt: 4 },
+          { pid: 'P5', at: 12, bt: 4 },
+          { pid: 'P6', at: 16, bt: 10 },
+          { pid: 'P7', at: 18, bt: 7 },
+          { pid: 'P8', at: 18, bt: 10 },
+        ]
+      },
+      {
+        id: 'skenario2',
+        label: 'Skenario 2 — Hajjar et al. (Burst Pendek)',
+        shortLabel: 'Skenario 2 — Burst Pendek',
+        description: 'Kedatangan dimulai lebih lambat (t=8) dengan mayoritas burst time relatif pendek.',
+        processes: [
+          { pid: 'P1', at: 8, bt: 4 },
+          { pid: 'P2', at: 10, bt: 4 },
+          { pid: 'P3', at: 11, bt: 5 },
+          { pid: 'P4', at: 13, bt: 8 },
+          { pid: 'P5', at: 14, bt: 1 },
+          { pid: 'P6', at: 16, bt: 4 },
+          { pid: 'P7', at: 18, bt: 5 },
+          { pid: 'P8', at: 20, bt: 2 },
+        ]
+      },
+      {
+        id: 'skenario3',
+        label: 'Skenario 3 — Hajjar et al. (Padat / Convoy)',
+        shortLabel: 'Skenario 3 — Padat / Convoy',
+        description: 'Kedatangan awal sangat padat dengan proses berdurasi panjang di awal antrean (uji convoy effect & starvation).',
+        processes: [
+          { pid: 'P1', at: 1, bt: 10 },
+          { pid: 'P2', at: 1, bt: 10 },
+          { pid: 'P3', at: 2, bt: 9 },
+          { pid: 'P4', at: 2, bt: 7 },
+          { pid: 'P5', at: 10, bt: 2 },
+          { pid: 'P6', at: 14, bt: 10 },
+          { pid: 'P7', at: 15, bt: 8 },
+          { pid: 'P8', at: 16, bt: 1 },
+        ]
+      },
+      {
+        id: 'skenario4',
+        label: 'Skenario 4 — Hajjar et al. (Seimbang)',
+        shortLabel: 'Skenario 4 — Seimbang',
+        description: 'Kedatangan tersebar merata sejak t=0 dengan durasi burst time moderat dan seimbang.',
+        processes: [
+          { pid: 'P1', at: 0, bt: 4 },
+          { pid: 'P2', at: 2, bt: 8 },
+          { pid: 'P3', at: 3, bt: 5 },
+          { pid: 'P4', at: 5, bt: 4 },
+          { pid: 'P5', at: 6, bt: 5 },
+          { pid: 'P6', at: 6, bt: 7 },
+          { pid: 'P7', at: 10, bt: 6 },
+          { pid: 'P8', at: 15, bt: 4 },
+        ]
+      }
+    ];
+
+    /* ============================================================================
+       2. STATE APLIKASI
+       ============================================================================ */
+    const state = {
+      activeScenarioId: 'skenario3',
+      activeScenarioName: 'Skenario 3 — Hajjar et al. (Padat / Convoy)',
+      processes: [],
+      staticTQ: 2,
+      activeDetailTab: 'fcfs',
+      results: null, // { fcfs, srtf, rr, mrr, medianBT, mrrTQ }
+      charts: {
+        metrics: null,
+        ncs: null
+      }
+    };
+
+    /* ============================================================================
+       3. ENGINE ALGORITMA PENJADWALAN CPU (100% AKURAT BUKU TEKS)
+       ============================================================================ */
+
+    /**
+     * Menghitung median dari array angka positif.
+     */
+    function computeMedian(values) {
+      const sorted = [...values].sort((a, b) => a - b);
+      const n = sorted.length;
+      if (n === 0) return 1;
+      const mid = Math.floor(n / 2);
+      return n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+
+    /**
+     * Menggabungkan segmen Gantt berurutan yang memiliki PID identik.
+     */
+    function mergeGanttSegments(segments) {
+      const merged = [];
+      for (const seg of segments) {
+        if (seg.end <= seg.start) continue;
+        if (merged.length > 0 && merged[merged.length - 1].pid === seg.pid && merged[merged.length - 1].end === seg.start) {
+          merged[merged.length - 1].end = seg.end;
+        } else {
+          merged.push({ pid: seg.pid, start: seg.start, end: seg.end });
+        }
+      }
+      return merged;
+    }
+
+    /**
+     * Menghitung metrik agregat & per proses dari hasil eksekusi.
+     */
+    function finalizeMetrics(algoKey, algoName, procResults, rawGantt) {
+      const gantt = mergeGanttSegments(rawGantt);
+      // Urutkan kembali sesuai urutan input asli pengguna
+      const ordered = [...procResults].sort((a, b) => a.origIdx - b.origIdx);
+
+      let sumWT = 0, sumTAT = 0, sumRT = 0, sumBT = 0, maxCT = 0;
+
+      const detailed = ordered.map(p => {
+        const tat = p.ct - p.at;
+        const wt = tat - p.bt;
+        const rt = p.st - p.at;
+        sumWT += wt;
+        sumTAT += tat;
+        sumRT += rt;
+        sumBT += p.bt;
+        if (p.ct > maxCT) maxCT = p.ct;
+        return {
+          pid: p.pid,
+          origIdx: p.origIdx,
+          at: p.at,
+          bt: p.bt,
+          st: p.st,
+          ct: p.ct,
+          tat,
+          wt,
+          rt
+        };
+      });
+
+      const n = detailed.length;
+      // Hitung Number of Context Switches (NCS): transisi antar segmen non-IDLE dengan PID berbeda
+      const nonIdle = gantt.filter(s => s.pid !== 'IDLE');
+      let ncs = 0;
+      for (let i = 1; i < nonIdle.length; i++) {
+        if (nonIdle[i].pid !== nonIdle[i - 1].pid) {
+          ncs++;
+        }
+      }
+
+      const awt = n > 0 ? sumWT / n : 0;
+      const att = n > 0 ? sumTAT / n : 0;
+      const art = n > 0 ? sumRT / n : 0;
+      const throughput = maxCT > 0 ? n / maxCT : 0;
+      const cpuEfficiency = maxCT > 0 ? (sumBT / maxCT) * 100 : 0;
+
+      return {
+        key: algoKey,
+        name: algoName,
+        gantt,
+        processes: detailed,
+        metrics: {
+          awt,
+          att,
+          art,
+          ncs,
+          throughput,
+          cpuEfficiency,
+          maxCT,
+          sumBT
+        }
+      };
+    }
+
+    /**
+     * 1) FCFS (First-Come, First-Served) — Non-preemptive
+     * Urutkan berdasarkan AT naik, tie-break berdasarkan indeks asli.
+     */
+    function simulateFCFS(inputProcesses) {
+      const list = inputProcesses
+        .map((p, idx) => ({ ...p, origIdx: idx }))
+        .sort((a, b) => (a.at - b.at) || (a.origIdx - b.origIdx));
+
+      let t = 0;
+      const gantt = [];
+      const done = [];
+
+      for (const p of list) {
+        if (t < p.at) {
+          gantt.push({ pid: 'IDLE', start: t, end: p.at });
+          t = p.at;
+        }
+        const st = t;
+        const ct = t + p.bt;
+        gantt.push({ pid: p.pid, start: st, end: ct });
+        t = ct;
+        done.push({ ...p, st, ct });
+      }
+
+      return finalizeMetrics('fcfs', 'FCFS (Non-Preemptive)', done, gantt);
+    }
+
+    /**
+     * 2) SRTF (Shortest Remaining Time First / Preemptive SJF)
+     * Simulasi diskrit per 1 satuan waktu.
+     * Tie-break: sisa waktu terkecil -> proses yang sedang berjalan -> AT paling awal -> indeks asli.
+     */
+    function simulateSRTF(inputProcesses) {
+      const list = inputProcesses.map((p, idx) => ({
+        ...p,
+        origIdx: idx,
+        rem: p.bt,
+        st: null,
+        ct: null
+      }));
+
+      const n = list.length;
+      let completed = 0;
+      let t = 0;
+      let currentPid = null;
+      const gantt = [];
+
+      while (completed < n) {
+        const ready = list.filter(p => p.at <= t && p.rem > 0);
+
+        if (ready.length === 0) {
+          // Lompat 1 satuan atau langsung ke kedatangan berikutnya
+          const nextAt = Math.min(...list.filter(p => p.rem > 0).map(p => p.at));
+          gantt.push({ pid: 'IDLE', start: t, end: nextAt });
+          t = nextAt;
+          currentPid = null;
+          continue;
+        }
+
+        ready.sort((a, b) => {
+          if (a.rem !== b.rem) return a.rem - b.rem;
+          // Pertahankan proses yang sedang berjalan jika sisa waktunya sama persis
+          if (a.pid === currentPid && b.pid !== currentPid) return -1;
+          if (b.pid === currentPid && a.pid !== currentPid) return 1;
+          if (a.at !== b.at) return a.at - b.at;
+          return a.origIdx - b.origIdx;
+        });
+
+        const chosen = ready[0];
+        if (chosen.st === null) chosen.st = t;
+
+        gantt.push({ pid: chosen.pid, start: t, end: t + 1 });
+        chosen.rem -= 1;
+        t += 1;
+        currentPid = chosen.pid;
+
+        if (chosen.rem === 0) {
+          chosen.ct = t;
+          completed += 1;
+          currentPid = null;
+        }
+      }
+
+      return finalizeMetrics('srtf', 'SRTF (Preemptive SJF)', list, gantt);
+    }
+
+    /**
+     * 3 & 4) Round Robin (RR Statis & Median Round Robin)
+     * Mengikuti antrean siap FIFO standar Silberschatz:
+     * Proses yang baru tiba (at <= t) masuk antrean TERLEBIH DAHULU sebelum proses yang ter-preempt masuk kembali ke ekor antrean.
+     */
+    function simulateRoundRobin(inputProcesses, timeQuantum, algoKey, algoName) {
+      const tq = Math.max(1, Math.round(timeQuantum));
+      const sorted = inputProcesses
+        .map((p, idx) => ({
+          ...p,
+          origIdx: idx,
+          rem: p.bt,
+          st: null,
+          ct: null
+        }))
+        .sort((a, b) => (a.at - b.at) || (a.origIdx - b.origIdx));
+
+      const n = sorted.length;
+      const queue = [];
+      const gantt = [];
+      let nextIdx = 0;
+      let completed = 0;
+      let t = 0;
+
+      // Masukkan proses yang sudah tiba di t=0
+      while (nextIdx < n && sorted[nextIdx].at <= t) {
+        queue.push(sorted[nextIdx]);
+        nextIdx++;
+      }
+
+      while (completed < n) {
+        if (queue.length === 0) {
+          const nextArrival = sorted[nextIdx].at;
+          if (nextArrival > t) {
+            gantt.push({ pid: 'IDLE', start: t, end: nextArrival });
+            t = nextArrival;
+          }
+          while (nextIdx < n && sorted[nextIdx].at <= t) {
+            queue.push(sorted[nextIdx]);
+            nextIdx++;
+          }
+        }
+
+        const p = queue.shift();
+        if (p.st === null) p.st = t;
+
+        const exec = Math.min(tq, p.rem);
+        gantt.push({ pid: p.pid, start: t, end: t + exec });
+        t += exec;
+        p.rem -= exec;
+
+        // PENTING: Masukkan semua proses yang baru datang hingga waktu t SEBELUM mengembalikan proses p ke ekor queue
+        while (nextIdx < n && sorted[nextIdx].at <= t) {
+          queue.push(sorted[nextIdx]);
+          nextIdx++;
+        }
+
+        if (p.rem > 0) {
+          queue.push(p);
+        } else {
+          p.ct = t;
+          completed++;
+        }
+      }
+
+      return finalizeMetrics(algoKey, algoName, sorted, gantt);
+    }
+
+    /* ============================================================================
+       4. RENDERING UI & VISUALISASI
+       ============================================================================ */
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const colors = type === 'error'
+        ? 'bg-rose-600 text-white border-rose-700'
+        : 'bg-slate-900 text-white dark:bg-emerald-600 border-slate-700 dark:border-emerald-700';
+
+      toast.className = `px-4 py-2.5 rounded-xl shadow-lg border text-xs sm:text-sm font-medium flex items-center gap-2 transition-all duration-300 ${colors}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    function renderPresetButtons() {
+      const container = document.getElementById('presetButtonsContainer');
+      container.innerHTML = '';
+
+      PRESET_SCENARIOS.forEach(sc => {
+        const isActive = sc.id === state.activeScenarioId;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isActive
+          ? 'px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white border border-indigo-600 shadow-sm transition'
+          : 'px-3 py-2 rounded-lg text-xs font-medium bg-slate-50 dark:bg-obsidian-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-obsidian-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 dark:hover:bg-obsidian-700 transition';
+        btn.textContent = sc.label;
+        btn.addEventListener('click', () => loadPresetScenario(sc.id));
+        container.appendChild(btn);
+      });
+    }
+
+    function renderProcessTable() {
+      const tbody = document.getElementById('processTableBody');
+      tbody.innerHTML = '';
+
+      state.processes.forEach((p, idx) => {
+        const color = getProcessColor(p.pid, idx);
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50/80 dark:hover:bg-obsidian-800/40 transition-colors';
+
+        tr.innerHTML = `
+          <td class="py-2 px-3 text-center">
+            <span class="inline-block w-4 h-4 rounded-full shadow-sm align-middle" style="background-color:${color.bg}"></span>
+          </td>
+          <td class="py-2 px-3">
+            <input type="text" data-idx="${idx}" data-field="pid" value="${escapeHtml(p.pid)}" maxlength="8"
+              class="proc-input w-20 px-2 py-1 rounded-md border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-950 text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </td>
+          <td class="py-2 px-3">
+            <input type="number" min="0" step="1" data-idx="${idx}" data-field="at" value="${p.at}"
+              class="proc-input w-24 px-2 py-1 rounded-md border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </td>
+          <td class="py-2 px-3">
+            <input type="number" min="1" step="1" data-idx="${idx}" data-field="bt" value="${p.bt}"
+              class="proc-input w-24 px-2 py-1 rounded-md border border-slate-300 dark:border-obsidian-700 bg-white dark:bg-obsidian-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </td>
+          <td class="py-2 px-3 text-center no-print">
+            <button type="button" data-del="${idx}" title="Hapus proses"
+              class="btn-del-proc inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      // Listener perubahan input proses
+      tbody.querySelectorAll('.proc-input').forEach(inp => {
+        inp.addEventListener('input', (e) => {
+          const idx = parseInt(e.target.dataset.idx, 10);
+          const field = e.target.dataset.field;
+          if (field === 'pid') {
+            state.processes[idx].pid = e.target.value.trim() || `P${idx + 1}`;
+          } else {
+            const val = parseInt(e.target.value, 10);
+            state.processes[idx][field] = isNaN(val) ? 0 : val;
+          }
+          markScenarioCustomIfModified();
+          updateLiveStatsAndMedian();
+        });
+      });
+
+      // Listener hapus baris
+      tbody.querySelectorAll('.btn-del-proc').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          if (state.processes.length <= 1) {
+            showToast('Minimal harus ada 1 proses untuk menjalankan simulasi.', 'error');
+            return;
+          }
+          const idx = parseInt(e.currentTarget.dataset.del, 10);
+          state.processes.splice(idx, 1);
+          markScenarioCustomIfModified();
+          renderProcessTable();
+          updateLiveStatsAndMedian();
+          runAllSimulations();
+        });
+      });
+    }
+
+    function markScenarioCustomIfModified() {
+      const preset = PRESET_SCENARIOS.find(s => s.id === state.activeScenarioId);
+      if (!preset) return;
+      const same = preset.processes.length === state.processes.length &&
+        preset.processes.every((p, i) =>
+          p.pid === state.processes[i].pid &&
+          p.at === state.processes[i].at &&
+          p.bt === state.processes[i].bt
+        );
+      if (!same) {
+        state.activeScenarioId = 'custom';
+        state.activeScenarioName = 'Dataset Kustom (' + state.processes.length + ' Proses)';
+        document.getElementById('activeScenarioBadge').textContent = state.activeScenarioName;
+        document.getElementById('scenarioDescription').textContent = 'Dataset telah dimodifikasi secara manual oleh pengguna.';
+        renderPresetButtons();
+      }
+    }
+
+    function updateQuantumPillsUI() {
+      const q = state.staticTQ;
+      document.querySelectorAll('.q-pill').forEach(btn => {
+        const val = parseInt(btn.dataset.q, 10);
+        if (val === q) {
+          btn.className = 'q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border bg-indigo-600 text-white border-indigo-600 transition';
+        } else {
+          btn.className = 'q-pill px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold border bg-white dark:bg-obsidian-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-obsidian-700 hover:border-indigo-400 transition';
+        }
+      });
+    }
+
+    function updateLiveStatsAndMedian() {
+      const bts = state.processes.map(p => Math.max(1, Number(p.bt) || 1));
+      const sorted = [...bts].sort((a, b) => a - b);
+      const medianBT = computeMedian(bts);
+      const mrrTQ = Math.max(1, Math.round(medianBT));
+      const totalBT = bts.reduce((acc, v) => acc + v, 0);
+      const avgBT = bts.length > 0 ? totalBT / bts.length : 0;
+
+      const medianStr = Number.isInteger(medianBT) ? medianBT.toString() : medianBT.toFixed(1);
+      document.getElementById('medianDisplayPill').textContent = `Median BT = ${medianStr} → TQ MRR = ${mrrTQ}`;
+      document.getElementById('sortedBtHint').textContent = `BT terurut: [${sorted.join(', ')}]`;
+      document.getElementById('statCount').textContent = state.processes.length;
+      document.getElementById('statTotalBt').textContent = totalBT;
+      document.getElementById('statAvgBt').textContent = avgBT.toFixed(2);
+    }
+
+    function validateInputs() {
+      const alertEl = document.getElementById('validationAlert');
+      const errors = [];
+
+      if (state.processes.length === 0) {
+        errors.push('Tambahkan minimal 1 proses terlebih dahulu.');
+      }
+
+      const pidSet = new Set();
+      state.processes.forEach((p, idx) => {
+        if (!p.pid || !p.pid.trim()) errors.push(`Baris ${idx + 1}: PID tidak boleh kosong.`);
+        if (pidSet.has(p.pid)) errors.push(`PID "${p.pid}" terduplikasi. Gunakan PID unik.`);
+        pidSet.add(p.pid);
+        if (!Number.isInteger(p.at) || p.at < 0) errors.push(`${p.pid}: Arrival Time harus bilangan bulat ≥ 0.`);
+        if (!Number.isInteger(p.bt) || p.bt < 1) errors.push(`${p.pid}: Burst Time harus bilangan bulat ≥ 1.`);
+      });
+
+      const tqVal = parseInt(document.getElementById('inputQuantum').value, 10);
+      if (isNaN(tqVal) || tqVal < 1) {
+        errors.push('Time Quantum RR Statis harus bilangan bulat ≥ 1.');
+      }
+
+      if (errors.length > 0) {
+        alertEl.textContent = errors[0];
+        alertEl.classList.remove('hidden');
+        return false;
+      }
+
+      alertEl.classList.add('hidden');
+      state.staticTQ = tqVal;
+      updateQuantumPillsUI();
+      return true;
+    }
+
+    function runAllSimulations() {
+      if (!validateInputs()) return;
+
+      const bts = state.processes.map(p => p.bt);
+      const medianBT = computeMedian(bts);
+      const mrrTQ = Math.max(1, Math.round(medianBT));
+
+      const fcfs = simulateFCFS(state.processes);
+      const srtf = simulateSRTF(state.processes);
+      const rr = simulateRoundRobin(state.processes, state.staticTQ, 'rr', `RR Statis (TQ = ${state.staticTQ})`);
+      const mrr = simulateRoundRobin(state.processes, mrrTQ, 'mrr', `Median Round Robin (TQ = ${mrrTQ})`);
+
+      state.results = { fcfs, srtf, rr, mrr, medianBT, mrrTQ };
+
+      renderSummaryTable();
+      renderQuantitativeInsights();
+      renderCharts();
+      renderGanttCharts();
+      renderDetailTabs();
+      renderDetailTable(state.activeDetailTab);
+    }
+
+    function renderSummaryTable() {
+      const { fcfs, srtf, rr, mrr } = state.results;
+      const list = [fcfs, srtf, rr, mrr];
+
+      document.getElementById('summaryScenarioTag').textContent = `Dataset: ${state.activeScenarioName}`;
+
+      // Cari nilai minimum (terbaik) untuk AWT, ATT, ART, NCS
+      const minAWT = Math.min(...list.map(r => Number(r.metrics.awt.toFixed(4))));
+      const minATT = Math.min(...list.map(r => Number(r.metrics.att.toFixed(4))));
+      const minART = Math.min(...list.map(r => Number(r.metrics.art.toFixed(4))));
+      const minNCS = Math.min(...list.map(r => r.metrics.ncs));
+
+      const bestBadge = `<span class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700">Terbaik</span>`;
+
+      const tbody = document.getElementById('summaryTableBody');
+      tbody.innerHTML = list.map(r => {
+        const m = r.metrics;
+        const isBestAWT = Math.abs(m.awt - minAWT) < 1e-4;
+        const isBestATT = Math.abs(m.att - minATT) < 1e-4;
+        const isBestART = Math.abs(m.art - minART) < 1e-4;
+        const isBestNCS = m.ncs === minNCS;
+
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-obsidian-800/50 transition-colors">
+            <td class="py-3 px-4 font-semibold text-slate-900 dark:text-white">${r.name}</td>
+            <td class="py-3 px-4 text-right font-mono ${isBestAWT ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}">
+              ${m.awt.toFixed(2)}${isBestAWT ? bestBadge : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-mono ${isBestATT ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}">
+              ${m.att.toFixed(2)}${isBestATT ? bestBadge : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-mono ${isBestART ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}">
+              ${m.art.toFixed(2)}${isBestART ? bestBadge : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-mono ${isBestNCS ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}">
+              ${m.ncs}${isBestNCS ? bestBadge : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
+              ${m.throughput.toFixed(3)} <span class="text-[10px] text-slate-400">p/t</span>
+            </td>
+            <td class="py-3 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
+              ${m.cpuEfficiency.toFixed(1)}%
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function formatPctChange(baseline, candidate) {
+      if (baseline === 0) {
+        if (candidate === 0) return { text: 'identik (0,0%)', improved: false, equal: true };
+        return { text: `meningkat dari 0 ke ${candidate.toFixed(2)}`, improved: false, equal: false };
+      }
+      const diffPct = ((baseline - candidate) / baseline) * 100;
+      if (Math.abs(diffPct) < 0.05) {
+        return { text: 'setara (0,0%)', improved: false, equal: true };
+      }
+      if (diffPct > 0) {
+        return { text: `turun ${diffPct.toFixed(1)}%`, improved: true, equal: false };
+      }
+      return { text: `naik ${Math.abs(diffPct).toFixed(1)}%`, improved: false, equal: false };
+    }
+
+    function renderQuantitativeInsights() {
+      const { fcfs, srtf, rr, mrr, mrrTQ } = state.results;
+      const list = [fcfs, srtf, rr, mrr];
+
+      const srtfVsFcfsAwt = formatPctChange(fcfs.metrics.awt, srtf.metrics.awt);
+      const srtfVsFcfsAtt = formatPctChange(fcfs.metrics.att, srtf.metrics.att);
+      const srtfVsRrAwt = formatPctChange(rr.metrics.awt, srtf.metrics.awt);
+      const srtfVsRrAtt = formatPctChange(rr.metrics.att, srtf.metrics.att);
+
+      const mrrVsRrAwt = formatPctChange(rr.metrics.awt, mrr.metrics.awt);
+      const mrrVsRrAtt = formatPctChange(rr.metrics.att, mrr.metrics.att);
+      const mrrVsRrNcs = formatPctChange(rr.metrics.ncs, mrr.metrics.ncs);
+
+      // Identifikasi algoritma terbaik untuk Efisiensi (AWT terendah) dan Responsivitas (ART terendah)
+      const bestEff = [...list].sort((a, b) => (a.metrics.awt - b.metrics.awt) || (a.metrics.att - b.metrics.att))[0];
+      const bestResp = [...list].sort((a, b) => (a.metrics.art - b.metrics.art) || (a.metrics.awt - b.metrics.awt))[0];
+
+      const mrrNote = mrrTQ === state.staticTQ
+        ? `Karena <span class="font-mono font-semibold">TQ Statis (${state.staticTQ})</span> kebetulan sama dengan <span class="font-mono font-semibold">TQ MRR (${mrrTQ})</span>, performa keduanya identik. Coba ubah TQ Statis (mis. Q=1 atau Q=2) untuk melihat kontrasnya.`
+        : `Penyesuaian kuantum berbasis median (<span class="font-mono font-semibold">TQ=${mrrTQ}</span> vs statis <span class="font-mono font-semibold">TQ=${state.staticTQ}</span>) membuat AWT <strong>${mrrVsRrAwt.text}</strong>, ATT <strong>${mrrVsRrAtt.text}</strong>, serta Context Switch (NCS) <strong>${mrrVsRrNcs.text}</strong> (${rr.metrics.ncs} → ${mrr.metrics.ncs}).`;
+
+      const container = document.getElementById('quantitativeInsights');
+      container.innerHTML = `
+        <div class="p-3.5 rounded-lg bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">
+          <div class="text-xs font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-400 mb-1.5">
+            1. Efisiensi SRTF vs FCFS &amp; RR Statis
+          </div>
+          <p>
+            Dibanding <strong>FCFS</strong>, <strong>SRTF</strong> mencatat AWT <strong>${srtfVsFcfsAwt.text}</strong> (${fcfs.metrics.awt.toFixed(2)} → ${srtf.metrics.awt.toFixed(2)}) dan ATT <strong>${srtfVsFcfsAtt.text}</strong> (${fcfs.metrics.att.toFixed(2)} → ${srtf.metrics.att.toFixed(2)}).
+            Dibanding <strong>RR Statis (Q=${state.staticTQ})</strong>, AWT SRTF <strong>${srtfVsRrAwt.text}</strong> dan ATT <strong>${srtfVsRrAtt.text}</strong>.
+          </p>
+        </div>
+
+        <div class="p-3.5 rounded-lg bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">
+          <div class="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 mb-1.5">
+            2. Dampak Kuantum Median (MRR vs RR Statis)
+          </div>
+          <p>${mrrNote}</p>
+        </div>
+
+        <div class="p-3.5 rounded-lg bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">
+          <div class="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400 mb-1.5">
+            3. Trade-off Efisiensi vs Responsivitas
+          </div>
+          <p>
+            <strong>Efisiensi Tertinggi (AWT/ATT):</strong> ${bestEff.name} (<span class="font-mono">AWT=${bestEff.metrics.awt.toFixed(2)}</span>, <span class="font-mono">ATT=${bestEff.metrics.att.toFixed(2)}</span>).<br/>
+            <strong>Responsivitas Terbaik (ART):</strong> ${bestResp.name} (<span class="font-mono">ART=${bestResp.metrics.art.toFixed(2)}</span>).
+          </p>
+        </div>
+      `;
+    }
+
+    /* ============================================================================
+       5. CHART.JS DENGAN PLUGIN LABEL ANGKA DI ATAS BATANG (SIAP SCREENSHOT)
+       ============================================================================ */
+
+    // Custom inline plugin agar setiap batang menampilkan nilai numerik tepat di atasnya
+    const valueLabelPlugin = {
+      id: 'valueLabelPlugin',
+      afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        const isDark = document.documentElement.classList.contains('dark');
+        ctx.save();
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = isDark ? '#e2e8f0' : '#0f172a';
+
+        const isIntegerChart = chart.canvas.id === 'ncsBarChart';
+
+        chart.data.datasets.forEach((dataset, dsIndex) => {
+          const meta = chart.getDatasetMeta(dsIndex);
+          if (meta.hidden) return;
+          meta.data.forEach((bar, index) => {
+            const rawVal = dataset.data[index];
+            const label = isIntegerChart ? String(rawVal) : Number(rawVal).toFixed(2);
+            ctx.fillText(label, bar.x, bar.y - 5);
+          });
+        });
+        ctx.restore();
+      }
+    };
+
+    function renderCharts() {
+      if (!state.results) return;
+      const { fcfs, srtf, rr, mrr, mrrTQ } = state.results;
+      const isDark = document.documentElement.classList.contains('dark');
+
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.25)';
+
+      const labels = ['FCFS', 'SRTF', `RR (Q=${state.staticTQ})`, `MRR (Q=${mrrTQ})`];
+
+      // Hancurkan instance lama sebelum render ulang
+      if (state.charts.metrics) state.charts.metrics.destroy();
+      if (state.charts.ncs) state.charts.ncs.destroy();
+
+      // Chart 1: Grouped Bar Chart (AWT, ATT, ART)
+      const ctxMetrics = document.getElementById('metricsBarChart').getContext('2d');
+      state.charts.metrics = new Chart(ctxMetrics, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'AWT (Waiting)',
+              data: [fcfs.metrics.awt, srtf.metrics.awt, rr.metrics.awt, mrr.metrics.awt],
+              backgroundColor: '#2563EB',
+              borderRadius: 5,
+              maxBarThickness: 34,
+            },
+            {
+              label: 'ATT (Turnaround)',
+              data: [fcfs.metrics.att, srtf.metrics.att, rr.metrics.att, mrr.metrics.att],
+              backgroundColor: '#0D9488',
+              borderRadius: 5,
+              maxBarThickness: 34,
+            },
+            {
+              label: 'ART (Response)',
+              data: [fcfs.metrics.art, srtf.metrics.art, rr.metrics.art, mrr.metrics.art],
+              backgroundColor: '#D97706',
+              borderRadius: 5,
+              maxBarThickness: 34,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 300 },
+          layout: { padding: { top: 24, right: 8, left: 4, bottom: 0 } },
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { color: textColor, font: { family: 'Inter', size: 11, weight: '600' }, boxWidth: 12, padding: 14 }
+            },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ${Number(ctx.raw).toFixed(2)} satuan`
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: textColor, font: { family: 'Inter', size: 11, weight: '600' } },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              grace: '16%',
+              ticks: { color: textColor, font: { family: 'JetBrains Mono', size: 11 } },
+              grid: { color: gridColor }
+            }
+          }
+        },
+        plugins: [valueLabelPlugin]
+      });
+
+      // Chart 2: Bar Chart Context Switches (NCS)
+      const ctxNcs = document.getElementById('ncsBarChart').getContext('2d');
+      state.charts.ncs = new Chart(ctxNcs, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Jumlah Context Switch (NCS)',
+              data: [fcfs.metrics.ncs, srtf.metrics.ncs, rr.metrics.ncs, mrr.metrics.ncs],
+              backgroundColor: ['#475569', '#4F46E5', '#E11D48', '#059669'],
+              borderRadius: 6,
+              maxBarThickness: 46,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 300 },
+          layout: { padding: { top: 24, right: 8, left: 4, bottom: 0 } },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => `Context Switches: ${ctx.raw} kali`
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: textColor, font: { family: 'Inter', size: 11, weight: '600' } },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              grace: '18%',
+              ticks: { precision: 0, color: textColor, font: { family: 'JetBrains Mono', size: 11 } },
+              grid: { color: gridColor }
+            }
+          }
+        },
+        plugins: [valueLabelPlugin]
+      });
+    }
+
+    /* ============================================================================
+       6. VISUALISASI GANTT CHART BERTUMPUK & INTERAKTIF
+       ============================================================================ */
+
+    function renderGanttCharts() {
+      const { fcfs, srtf, rr, mrr } = state.results;
+      const list = [fcfs, srtf, rr, mrr];
+
+      // 1) Legenda PID
+      const legendEl = document.getElementById('ganttLegend');
+      const pidItems = state.processes.map((p, idx) => {
+        const c = getProcessColor(p.pid, idx);
+        return `
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-obsidian-800 border border-slate-200 dark:border-obsidian-700 font-mono font-semibold text-slate-700 dark:text-slate-200">
+            <span class="w-2.5 h-2.5 rounded-sm" style="background-color:${c.bg}"></span>
+            ${escapeHtml(p.pid)} <span class="text-[10px] font-normal text-slate-400">(${p.at},${p.bt})</span>
+          </span>
+        `;
+      }).join('');
+
+      legendEl.innerHTML = pidItems + `
+        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-obsidian-800 border border-slate-200 dark:border-obsidian-700 font-mono text-slate-600 dark:text-slate-300">
+          <span class="w-3 h-2.5 rounded-sm idle-pattern border border-slate-300 dark:border-slate-600"></span>
+          IDLE
+        </span>
+      `;
+
+      // 2) Render 4 Gantt Chart dengan skala waktu sejajar terhadap makespan maksimum
+      const globalMaxTime = Math.max(...list.map(r => r.metrics.maxCT), 1);
+      // Tentukan lebar minimum track agar irisan kecil tetap terbaca rapi
+      const maxSlices = Math.max(...list.map(r => r.gantt.length));
+      const minTrackWidthPx = Math.max(640, Math.min(1800, maxSlices * 34));
+
+      const container = document.getElementById('ganttChartsContainer');
+      container.innerHTML = '';
+
+      list.forEach(res => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'rounded-xl border border-slate-200 dark:border-obsidian-700 bg-slate-50/50 dark:bg-obsidian-800/30 p-3.5';
+
+        // Header tiap Gantt Chart
+        const header = document.createElement('div');
+        header.className = 'flex flex-wrap items-center justify-between gap-2 mb-2.5';
+        header.innerHTML = `
+          <div class="font-bold text-sm text-slate-900 dark:text-white">${res.name}</div>
+          <div class="flex flex-wrap gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+            <span class="px-2 py-0.5 rounded bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">AWT: <strong>${res.metrics.awt.toFixed(2)}</strong></span>
+            <span class="px-2 py-0.5 rounded bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">ATT: <strong>${res.metrics.att.toFixed(2)}</strong></span>
+            <span class="px-2 py-0.5 rounded bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">ART: <strong>${res.metrics.art.toFixed(2)}</strong></span>
+            <span class="px-2 py-0.5 rounded bg-white dark:bg-obsidian-900 border border-slate-200 dark:border-obsidian-700">NCS: <strong>${res.metrics.ncs}</strong></span>
+          </div>
+        `;
+        wrapper.appendChild(header);
+
+        // Scrollable Gantt Track
+        const scrollBox = document.createElement('div');
+        scrollBox.className = 'overflow-x-auto thin-scroll pb-1';
+
+        const track = document.createElement('div');
+        track.style.minWidth = `${minTrackWidthPx}px`;
+        track.className = 'w-full';
+
+        // Baris Blok Proses
+        const barRow = document.createElement('div');
+        barRow.className = 'relative flex w-full h-11 rounded-lg overflow-hidden border border-slate-300 dark:border-obsidian-700 bg-slate-100 dark:bg-obsidian-900';
+
+        // Kumpulkan semua titik batas waktu untuk sumbu bawah
+        const tickSet = new Set([0]);
+
+        res.gantt.forEach(seg => {
+          const dur = seg.end - seg.start;
+          const widthPct = (dur / globalMaxTime) * 100;
+          tickSet.add(seg.start);
+          tickSet.add(seg.end);
+
+          const block = document.createElement('div');
+          block.style.width = `${widthPct}%`;
+          block.className = 'gantt-block h-full flex items-center justify-center border-r border-white/40 dark:border-black/40 last:border-r-0 select-none cursor-default overflow-hidden px-0.5';
+
+          if (seg.pid === 'IDLE') {
+            block.classList.add('idle-pattern');
+            block.innerHTML = `<span class="text-[10px] font-mono font-semibold truncate">${widthPct >= 4.5 ? 'IDLE' : ''}</span>`;
+          } else {
+            const pIdx = state.processes.findIndex(p => p.pid === seg.pid);
+            const col = getProcessColor(seg.pid, pIdx >= 0 ? pIdx : 0);
+            block.style.backgroundColor = col.bg;
+            block.style.color = col.text;
+            block.innerHTML = `<span class="text-[11px] font-mono font-bold truncate">${widthPct >= 2.2 ? escapeHtml(seg.pid) : ''}</span>`;
+          }
+
+          // Hover tooltip
+          block.addEventListener('mouseenter', (e) => showGanttTooltip(e, res.name, seg));
+          block.addEventListener('mousemove', (e) => moveGanttTooltip(e));
+          block.addEventListener('mouseleave', hideGanttTooltip);
+
+          barRow.appendChild(block);
+        });
+
+        track.appendChild(barRow);
+
+        // Sumbu Waktu (Axis Timestamps) dengan penghindaran tumpang tindih cerdas
+        const axisRow = document.createElement('div');
+        axisRow.className = 'relative w-full h-5 mt-1';
+
+        const sortedTicks = Array.from(tickSet).sort((a, b) => a - b);
+        let lastPct = -100;
+        const minGapPct = 2.6; // Jarak minimal persentase antar label waktu
+
+        sortedTicks.forEach((tickVal, idx) => {
+          const pct = (tickVal / globalMaxTime) * 100;
+          const isFirst = idx === 0;
+          const isLast = idx === sortedTicks.length - 1;
+
+          // Tampilkan titik awal, akhir, atau jika jarak cukup lega
+          if (!isFirst && !isLast && (pct - lastPct < minGapPct)) {
+            return;
+          }
+          // Pastikan titik sebelum akhir tidak menabrak titik akhir
+          if (!isLast && (100 - pct < minGapPct)) {
+            return;
+          }
+
+          lastPct = pct;
+          const tickEl = document.createElement('span');
+          tickEl.className = 'absolute top-0 text-[10px] font-mono text-slate-500 dark:text-slate-400';
+          tickEl.style.left = `${pct}%`;
+          if (isFirst) {
+            tickEl.style.transform = 'translateX(0%)';
+          } else if (isLast) {
+            tickEl.style.transform = 'translateX(-100%)';
+          } else {
+            tickEl.style.transform = 'translateX(-50%)';
+          }
+          tickEl.textContent = tickVal;
+          axisRow.appendChild(tickEl);
+        });
+
+        track.appendChild(axisRow);
+        scrollBox.appendChild(track);
+        wrapper.appendChild(scrollBox);
+        container.appendChild(wrapper);
+      });
+    }
+
+    function showGanttTooltip(e, algoName, seg) {
+      const tip = document.getElementById('ganttTooltip');
+      const dur = seg.end - seg.start;
+      tip.innerHTML = `
+        <div class="font-sans text-[10px] opacity-75 mb-0.5">${escapeHtml(algoName)}</div>
+        <div class="font-bold">${escapeHtml(seg.pid)}</div>
+        <div>Mulai: ${seg.start} • Selesai: ${seg.end}</div>
+        <div>Durasi: ${dur} satuan</div>
+      `;
+      tip.classList.remove('hidden');
+      moveGanttTooltip(e);
+    }
+
+    function moveGanttTooltip(e) {
+      const tip = document.getElementById('ganttTooltip');
+      const offset = 14;
+      let left = e.clientX + offset;
+      let top = e.clientY + offset;
+      const rect = tip.getBoundingClientRect();
+      if (left + rect.width > window.innerWidth - 10) {
+        left = e.clientX - rect.width - offset;
+      }
+      if (top + rect.height > window.innerHeight - 10) {
+        top = e.clientY - rect.height - offset;
+      }
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    }
+
+    function hideGanttTooltip() {
+      document.getElementById('ganttTooltip').classList.add('hidden');
+    }
+
+    /* ============================================================================
+       7. TAB PERHITUNGAN RINCI PER PROSES
+       ============================================================================ */
+
+    function renderDetailTabs() {
+      const { fcfs, srtf, rr, mrr } = state.results;
+      const tabs = [
+        { key: 'fcfs', label: 'FCFS' },
+        { key: 'srtf', label: 'SRTF' },
+        { key: 'rr', label: `RR Statis (Q=${state.staticTQ})` },
+        { key: 'mrr', label: `MRR (Q=${state.results.mrrTQ})` }
+      ];
+
+      const container = document.getElementById('detailTabs');
+      container.innerHTML = '';
+
+      tabs.forEach(tab => {
+        const isActive = tab.key === state.activeDetailTab;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isActive
+          ? 'px-3 py-1.5 rounded-md text-xs font-semibold bg-white dark:bg-obsidian-900 text-indigo-700 dark:text-indigo-300 shadow-sm border border-slate-200 dark:border-obsidian-700 transition'
+          : 'px-3 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+        btn.textContent = tab.label;
+        btn.addEventListener('click', () => {
+          state.activeDetailTab = tab.key;
+          renderDetailTabs();
+          renderDetailTable(tab.key);
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function renderDetailTable(algoKey) {
+      if (!state.results || !state.results[algoKey]) return;
+      const res = state.results[algoKey];
+
+      document.getElementById('detailTabTitle').textContent = `Algoritma Aktif: ${res.name} • Total Waktu Selesai (Makespan) = ${res.metrics.maxCT} satuan`;
+
+      const tbody = document.getElementById('detailTableBody');
+      tbody.innerHTML = res.processes.map((p, idx) => {
+        const col = getProcessColor(p.pid, idx);
+        return `
+          <tr class="hover:bg-slate-50 dark:hover:bg-obsidian-800/40">
+            <td class="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+              <span class="inline-block w-2.5 h-2.5 rounded-full mr-1.5 align-middle" style="background-color:${col.bg}"></span>
+              ${escapeHtml(p.pid)}
+            </td>
+            <td class="py-2.5 px-3 text-right">${p.at}</td>
+            <td class="py-2.5 px-3 text-right">${p.bt}</td>
+            <td class="py-2.5 px-3 text-right">${p.st}</td>
+            <td class="py-2.5 px-3 text-right">${p.ct}</td>
+            <td class="py-2.5 px-3 text-right font-semibold text-teal-700 dark:text-teal-400">${p.tat}</td>
+            <td class="py-2.5 px-3 text-right font-semibold text-indigo-700 dark:text-indigo-400">${p.wt}</td>
+            <td class="py-2.5 px-3 text-right font-semibold text-amber-700 dark:text-amber-400">${p.rt}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const tfoot = document.getElementById('detailTableFooter');
+      tfoot.innerHTML = `
+        <tr>
+          <td class="py-3 px-3 text-slate-900 dark:text-white" colspan="2">Rata-rata / Ringkasan</td>
+          <td class="py-3 px-3 text-right text-slate-700 dark:text-slate-300">Σ ${res.metrics.sumBT}</td>
+          <td class="py-3 px-3 text-right text-slate-400">—</td>
+          <td class="py-3 px-3 text-right text-slate-700 dark:text-slate-300">Max ${res.metrics.maxCT}</td>
+          <td class="py-3 px-3 text-right text-teal-700 dark:text-teal-400">ATT: ${res.metrics.att.toFixed(2)}</td>
+          <td class="py-3 px-3 text-right text-indigo-700 dark:text-indigo-400">AWT: ${res.metrics.awt.toFixed(2)}</td>
+          <td class="py-3 px-3 text-right text-amber-700 dark:text-amber-400">ART: ${res.metrics.art.toFixed(2)}</td>
+        </tr>
+      `;
+    }
+
+    /* ============================================================================
+       8. UTILITAS: SALIN TABEL MARKDOWN & EKSPOR CSV
+       ============================================================================ */
+
+    function copyTextSafe(text) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (err) {
+        ok = false;
+      }
+      document.body.removeChild(textarea);
+      return ok;
+    }
+
+    function handleCopyMarkdown() {
+      if (!state.results) return;
+      const { fcfs, srtf, rr, mrr, medianBT, mrrTQ } = state.results;
+      const algos = [fcfs, srtf, rr, mrr];
+
+      const lines = [];
+      lines.push(`### Hasil Simulasi: ${state.activeScenarioName}`);
+      lines.push(`- **Time Quantum RR Statis:** ${state.staticTQ}`);
+      lines.push(`- **Median Burst Time:** ${medianBT} → **TQ MRR:** ${mrrTQ}`);
+      lines.push('');
+      lines.push('#### 1. Dataset Proses Uji');
+      lines.push('| PID | Arrival Time (AT) | Burst Time (BT) |');
+      lines.push('| :--- | :---: | :---: |');
+      state.processes.forEach(p => {
+        lines.push(`| ${p.pid} | ${p.at} | ${p.bt} |`);
+      });
+      lines.push('');
+      lines.push('#### 2. Perbandingan Metrik Kinerja 4 Algoritma');
+      lines.push('| Algoritma | AWT | ATT | ART | Context Switch (NCS) | Throughput | Efisiensi CPU |');
+      lines.push('| :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
+      algos.forEach(r => {
+        const m = r.metrics;
+        lines.push(`| ${r.name} | ${m.awt.toFixed(2)} | ${m.att.toFixed(2)} | ${m.art.toFixed(2)} | ${m.ncs} | ${m.throughput.toFixed(3)} | ${m.cpuEfficiency.toFixed(1)}% |`);
+      });
+
+      const ok = copyTextSafe(lines.join('\n'));
+      if (ok) {
+        showToast('Tabel Markdown berhasil disalin ke clipboard!');
+      } else {
+        showToast('Gagal menyalin otomatis. Silakan gunakan tombol Ekspor CSV.', 'error');
+      }
+    }
+
+    function handleExportCSV() {
+      if (!state.results) return;
+      const { fcfs, srtf, rr, mrr, medianBT, mrrTQ } = state.results;
+      const algos = [fcfs, srtf, rr, mrr];
+
+      const rows = [];
+      const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+
+      rows.push([esc('Skenario'), esc(state.activeScenarioName)].join(','));
+      rows.push([esc('TQ RR Statis'), state.staticTQ, esc('Median BT'), medianBT, esc('TQ MRR'), mrrTQ].join(','));
+      rows.push('');
+
+      rows.push(esc('=== DATASET PROSES ==='));
+      rows.push(['PID', 'Arrival Time (AT)', 'Burst Time (BT)'].map(esc).join(','));
+      state.processes.forEach(p => {
+        rows.push([esc(p.pid), p.at, p.bt].join(','));
+      });
+      rows.push('');
+
+      rows.push(esc('=== RINGKASAN KOMPARASI 4 ALGORITMA ==='));
+      rows.push(['Algoritma', 'AWT', 'ATT', 'ART', 'NCS', 'Throughput', 'Efisiensi CPU (%)'].map(esc).join(','));
+      algos.forEach(r => {
+        const m = r.metrics;
+        rows.push([
+          esc(r.name),
+          m.awt.toFixed(2),
+          m.att.toFixed(2),
+          m.art.toFixed(2),
+          m.ncs,
+          m.throughput.toFixed(3),
+          m.cpuEfficiency.toFixed(1)
+        ].join(','));
+      });
+      rows.push('');
+
+      algos.forEach(r => {
+        rows.push(esc(`=== RINCIAN PER PROSES: ${r.name} ===`));
+        rows.push(['PID', 'AT', 'BT', 'ST', 'CT', 'TAT', 'WT', 'RT'].map(esc).join(','));
+        r.processes.forEach(p => {
+          rows.push([esc(p.pid), p.at, p.bt, p.st, p.ct, p.tat, p.wt, p.rt].join(','));
+        });
+        rows.push([
+          esc('Rata-rata'), '', r.metrics.sumBT, '', r.metrics.maxCT,
+          r.metrics.att.toFixed(2), r.metrics.awt.toFixed(2), r.metrics.art.toFixed(2)
+        ].join(','));
+        rows.push('');
+      });
+
+      // Tambahkan UTF-8 BOM agar Excel langsung membaca karakter dengan rapi
+      const csvContent = '\uFEFF' + rows.join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName = state.activeScenarioId.replace(/[^a-z0-9_-]/gi, '_');
+      a.href = url;
+      a.download = `simulasi_cpu_${safeName}_TQ${state.staticTQ}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      showToast('Berkas CSV hasil simulasi berhasil diunduh!');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /* ============================================================================
+       9. KONTROL SKENARIO, TEMA & INISIALISASI
+       ============================================================================ */
+
+    function loadPresetScenario(scenarioId) {
+      const sc = PRESET_SCENARIOS.find(s => s.id === scenarioId);
+      if (!sc) return;
+
+      state.activeScenarioId = sc.id;
+      state.activeScenarioName = sc.label;
+      state.processes = sc.processes.map(p => ({ ...p }));
+
+      document.getElementById('activeScenarioBadge').textContent = sc.label;
+      document.getElementById('scenarioDescription').textContent = sc.description;
+
+      renderPresetButtons();
+      renderProcessTable();
+      updateLiveStatsAndMedian();
+      runAllSimulations();
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      const isDark = html.classList.toggle('dark');
+      html.classList.toggle('light', !isDark);
+
+      document.getElementById('iconSun').classList.toggle('hidden', !isDark);
+      document.getElementById('iconMoon').classList.toggle('hidden', isDark);
+      document.getElementById('themeLabel').textContent = isDark ? 'Mode Terang' : 'Mode Gelap';
+
+      // Perbarui warna teks/grid grafik agar kontras tetap tajam
+      renderCharts();
+    }
+
+    function initApp() {
+      // Tombol tambah proses
+      document.getElementById('btnAddProcess').addEventListener('click', () => {
+        const nextNum = state.processes.length + 1;
+        const lastAt = state.processes.length > 0 ? Math.max(...state.processes.map(p => p.at)) : 0;
+        let candidatePid = `P${nextNum}`;
+        let counter = nextNum;
+        while (state.processes.some(p => p.pid === candidatePid)) {
+          counter++;
+          candidatePid = `P${counter}`;
+        }
+        state.processes.push({ pid: candidatePid, at: lastAt + 1, bt: 4 });
+        markScenarioCustomIfModified();
+        renderProcessTable();
+        updateLiveStatsAndMedian();
+        runAllSimulations();
+      });
+
+      // Input Time Quantum Statis
+      document.getElementById('inputQuantum').addEventListener('input', (e) => {
+        const v = parseInt(e.target.value, 10);
+        if (!isNaN(v) && v >= 1) {
+          state.staticTQ = v;
+          updateQuantumPillsUI();
+        }
+      });
+
+      // Quick-select pills (Q=1, Q=2, Q=5, Q=10)
+      document.querySelectorAll('.q-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const q = parseInt(btn.dataset.q, 10);
+          state.staticTQ = q;
+          document.getElementById('inputQuantum').value = q;
+          updateQuantumPillsUI();
+          runAllSimulations();
+        });
+      });
+
+      // Tombol jalankan simulasi
+      document.getElementById('btnRunSimulation').addEventListener('click', () => {
+        runAllSimulations();
+        showToast('Simulasi 4 algoritma selesai diperbarui.');
+      });
+
+      // Aksi header
+      document.getElementById('btnThemeToggle').addEventListener('click', toggleTheme);
+      document.getElementById('btnCopyMarkdown').addEventListener('click', handleCopyMarkdown);
+      document.getElementById('btnExportCsv').addEventListener('click', handleExportCSV);
+      document.getElementById('btnPrint').addEventListener('click', () => window.print());
+
+      // Muat skenario default (Skenario 3 — Hajjar et al. Padat/Convoy)
+      updateQuantumPillsUI();
+      loadPresetScenario('skenario3');
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
